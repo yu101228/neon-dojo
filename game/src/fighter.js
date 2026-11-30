@@ -154,7 +154,7 @@ export class Fighter {
       return;
     }
 
-    // Locomotion.
+    // Locomotion (each character flavour stretches the shared speeds).
     let dir = 0;
     if (cmd.left) dir -= 1;
     if (cmd.right) dir += 1;
@@ -162,7 +162,8 @@ export class Fighter {
       this.state = 'crouch';
     } else if (dir !== 0) {
       const toward = dir === this.facing;
-      this.x += dir * (toward ? FIGHTER.walkSpeed : FIGHTER.walkBackSpeed) * STEP;
+      const speed = (toward ? FIGHTER.walkSpeed : FIGHTER.walkBackSpeed) * (this.colours.speedMul ?? 1);
+      this.x += dir * speed * STEP;
       this.state = 'walk';
     } else {
       this.state = 'idle';
