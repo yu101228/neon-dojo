@@ -41,9 +41,12 @@ export const MOVES = {
 export const ROUND = {
   seconds: 99,
   winsNeeded: 2,
-  introFrames: 78,        // "ROUND n" card before control opens
-  fightCardFrames: 30,    // "FIGHT!" flash
-  endFrames: 130,         // slow celebration after a K.O. or time up
+  introFrames: 62,        // "READY..." card before control opens
+  fightCardFrames: 26,    // "GO!" flash
+  endFrames: 110,         // slow celebration after a K.O. or time up
+  nextFrames: 58,         // "NEXT" beat while the next teammate steps in
+  cutinFrames: 34,        // super-move cut-in: the world holds for this long
+  duelRecovery: 25,       // health the duel winner claws back before the next duel
   meterForHitTaken: 0.55, // meter gained per point of damage taken
 };
 
@@ -80,6 +83,43 @@ export const FROST = {
   projectile: '#9beaff',
   projectileCore: '#ffffff',
 };
+
+/**
+ * The two teams of three. Each fighter is a palette plus a flavour of the
+ * shared moveset: speedMul stretches walk speed, damageMul stretches every
+ * hit, projSpeedMul stretches the special's projectile, bulk widens the
+ * drawn build, and specialName is what the cut-in shouts.
+ */
+export const CHARACTERS = [
+  [
+    { ...EMBER, speedMul: 1.0, damageMul: 1.0, projSpeedMul: 1.0, bulk: 1.0, specialName: 'INFERNO BLAST' },
+    {
+      name: 'BLAZE', skin: '#f5bd8e', hood: '#e65100', trim: '#ffc107', glow: '#ffb74d',
+      cloth: '#a33b12', pants: '#33262b', projectile: '#ffcc33', projectileCore: '#fff8e1',
+      speedMul: 1.14, damageMul: 0.88, projSpeedMul: 1.18, bulk: 0.94, specialName: 'CRIMSON COMET',
+    },
+    {
+      name: 'ONI', skin: '#d98c6a', hood: '#7b1039', trim: '#ff2e63', glow: '#ff5e78',
+      cloth: '#3d0a24', pants: '#1d1d26', projectile: '#ff2e63', projectileCore: '#ffd6e0',
+      speedMul: 0.9, damageMul: 1.22, projSpeedMul: 0.9, bulk: 1.1, horns: true, specialName: 'DEMON CANNON',
+    },
+  ],
+  [
+    { ...FROST, speedMul: 1.0, damageMul: 1.0, projSpeedMul: 1.0, bulk: 1.0, specialName: 'GLACIER SHARD' },
+    {
+      name: 'GLACIER', skin: '#e0b48c', hood: '#0d47a1', trim: '#80d8ff', glow: '#40c4ff',
+      cloth: '#0a2f57', pants: '#1a2230', projectile: '#80d8ff', projectileCore: '#e1f5fe',
+      speedMul: 0.9, damageMul: 1.22, projSpeedMul: 0.92, bulk: 1.15, specialName: 'AVALANCHE LANCE',
+    },
+    {
+      name: 'YUKI', skin: '#f2c9a4', hood: '#dceefb', trim: '#ff7bac', glow: '#ffd1e3',
+      cloth: '#5b84ae', pants: '#2a3140', projectile: '#ffd1e3', projectileCore: '#ffffff',
+      speedMul: 1.14, damageMul: 0.88, projSpeedMul: 1.18, bulk: 0.94, specialName: 'SNOW PETAL BURST',
+    },
+  ],
+];
+
+export const TEAM_NAMES = ['TEAM EMBER', 'TEAM FROST'];
 
 export const PALETTE = {
   backdrop: '#07060e',
