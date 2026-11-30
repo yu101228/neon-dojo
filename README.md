@@ -4,11 +4,14 @@
 
 # NEON DOJO
 
-An original two-player fighting game on a neon rooftop dojo at dusk.
-EMBER, a crimson fire fighter, faces FROST, a cyan ice fighter, above a
-rain-slick city skyline. Land hits to build your meter, spend a full meter
-on a projectile special, and take the best of 3 rounds before the
-99-second clock runs out.
+An original two-player fighting game on a neon rooftop dojo at dusk,
+played as a KOF-style 3v3 team battle. TEAM EMBER (EMBER, BLAZE, ONI)
+faces TEAM FROST (FROST, GLACIER, YUKI) above a rain-slick city skyline.
+One duel at a time: when a fighter falls, the next teammate steps in
+after a "NEXT" beat and a fresh 99-second duel opens — READY... GO!
+Land hits to build your meter; spend a full meter and the world holds
+for a super cut-in — portrait, move name and all — before the projectile
+flies. Eliminate all three of the other team to take the roof.
 
 Play it in any desktop browser from the static files in `game/` — no build
 step, no network. For local play, `node serve.ts` serves the game at
@@ -29,13 +32,16 @@ http://localhost:8080.
 | Guard / crouch | S | Arrow Down |
 | Light attack | F | K |
 | Heavy attack | G | L |
-| Special (full meter) | H — fireball | M — ice shard |
+| Special (full meter) | H — super | M — super |
 
 Blocking with the guard key negates light hits and reduces heavy and
 projectile hits to chip damage. Light attacks are quick with short reach;
 heavy attacks are slower, reach further and hit harder. Dealing or taking
-damage builds meter; at a full meter the special looses a projectile
-across the stage.
+damage builds meter; at a full meter the special plays its cut-in and
+looses a projectile across the stage. Each of the six fighters stretches
+the shared moveset their own way — BLAZE and YUKI are quick and light,
+ONI and GLACIER slow and heavy, EMBER and FROST balanced — and the duel
+winner keeps their health (plus a small recovery) into the next duel.
 
 After a match, press Enter for a rematch or T for the title screen. Leave
 the title screen alone and the dojo runs an AI-vs-AI attract demo.
