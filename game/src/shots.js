@@ -1,11 +1,12 @@
 // Deterministic screenshot scenes behind ?shot=title|fight|special|ko.
 // Each scene drives the real simulation with scripted commands at the fixed
 // step and freezes at the decisive moment — the frame a hit connects, the
-// projectile mid-flight, the K.O. just landed — so every screenshot is a
+// super cut-in mid-shout, the K.O. just landed — so every screenshot is a
 // moment the game itself produced. The seed pins every random choice, and
 // the same seed always gives the same frame. Display values (health,
 // meter, timer) are set after the action settles so each scene reads
-// clearly at a glance.
+// clearly at a glance. The scenes are staged inside the team battle: the
+// HUD's three portraits per side tell where the match stands.
 
 import { World } from './world.js';
 import { makeRandom } from './random.js';
@@ -39,6 +40,13 @@ function toFight(world) {
   world.phaseTime = 0;
 }
 
+/** Mark a benched teammate as already fallen (portrait greys in the HUD). */
+function fell(world, side, index) {
+  const member = world.teams[side][index];
+  member.health = 0;
+  member.state = 'down';
+}
+
 function sceneTitle(seed) {
   const world = new World(makeRandom(seed));
   runUntil(world, () => [IDLE, IDLE], () => world.frame >= 36, 60);
@@ -47,6 +55,11 @@ function sceneTitle(seed) {
 
 function sceneFight(seed) {
   const world = new World(makeRandom(seed));
+  // FROST has already fallen in this match; GLACIER is in for her team,
+  // and EMBER is mid-combo on him. The team HUD tells that story.
+  fell(world, 1, 0);
+  world.activeIndex[1] = 1;
+  world.beginDuel();
   toFight(world);
   const [a, b] = world.fighters;
   a.x = 470;
@@ -78,11 +91,12 @@ function sceneSpecial(seed) {
   a.x = 415;
   b.x = 905;
   a.meter = 100;
-  // EMBER spends the full meter; FROST braces behind a guard. Freeze with
-  // the fireball mid-flight between them.
+  // EMBER spends the full meter; FROST braces behind a guard. The world
+  // holds for the super cut-in — freeze mid-shout, portrait slammed in,
+  // before the fireball is loosed.
   runUntil(world,
     (i) => [i === 0 ? cmd({ special: true }) : IDLE, cmd({ down: true })],
-    (w) => w.projectiles.length > 0 && w.projectiles[0].x >= 645,
+    (w) => w.cutin !== null && w.cutin.t >= 12,
     120);
   a.health = 88;
   b.health = 81;
@@ -93,12 +107,18 @@ function sceneSpecial(seed) {
 
 function sceneKo(seed) {
   const world = new World(makeRandom(seed));
+  // YUKI is TEAM FROST's last fighter; one heavy hit ends the match.
+  fell(world, 1, 0);
+  fell(world, 1, 1);
+  world.activeIndex[1] = 2;
+  world.beginDuel();
+  world.duelNumber = 3; // EMBER has already beaten two of them
   toFight(world);
   const [a, b] = world.fighters;
   a.x = 545;
   b.x = 672;
   b.health = 9; // one heavy hit ends it
-  // The heavy connects, FROST goes down, the K.O. card comes up; freeze
+  // The heavy connects, YUKI goes down, the K.O. card comes up; freeze
   // while the burst is still in the air and the card has settled.
   runUntil(world,
     (i) => [i === 0 ? cmd({ heavy: true }) : IDLE, IDLE],
