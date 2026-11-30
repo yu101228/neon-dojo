@@ -1,7 +1,11 @@
-// The match: two fighters, projectiles, particles, the round timer and the
-// round/match flow. Hit resolution lives here because it needs both fighters.
+// The match: a KOF-style team battle. Each side fields three fighters;
+// only the active pair is on the roof. When a fighter falls, the next
+// teammate steps in after a "NEXT" beat and the duel restarts with a fresh
+// clock — the winner keeps their health (plus a small recovery). The match
+// ends when one team is eliminated. Hit resolution lives here because it
+// needs both fighters.
 
-import { EMBER, FIELD, FIGHTER, FROST, MOVES, ROUND, STEP } from './config.js';
+import { CHARACTERS, FIELD, FIGHTER, MOVES, ROUND, STEP } from './config.js';
 import { Fighter } from './fighter.js';
 import { neutralCommand } from './input.js';
 
@@ -10,52 +14,78 @@ const NEUTRAL = neutralCommand();
 export class World {
   constructor(random) {
     this.random = random;
-    this.fighters = [
-      new Fighter(EMBER, 420, 1),
-      new Fighter(FROST, 860, -1),
-    ];
+    this.teams = CHARACTERS.map((team, side) => team.map(
+      (def) => new Fighter(def, side === 0 ? 420 : 860, side === 0 ? 1 : -1),
+    ));
+    this.activeIndex = [0, 0];
+    this.fighters = [this.teams[0][0], this.teams[1][0]];
     this.projectiles = [];
     this.particles = [];
+    this.damageNumbers = [];
     this.hitstop = 0;
     this.shake = 0;
+    this.flash = 0;          // white flash frames left (super cut-in, K.O.)
+    this.cutin = null;       // { side, t } while a super cut-in holds the world
     this.frame = 0;
     this.combo = { count: 0, side: -1, timer: 0 };
+    this.duelNumber = 0;
     this.startMatch();
   }
 
   startMatch() {
-    for (const fighter of this.fighters) fighter.roundWins = 0;
-    this.round = 1;
+    for (const team of this.teams) for (const fighter of team) fighter.reset();
+    this.activeIndex = [0, 0];
     this.matchWinner = null;
-    this.startRound();
+    this.winningSide = -1;
+    this.duelNumber = 0;
+    this.beginDuel();
   }
 
-  startRound() {
+  /** Put the current pair on their marks and open the duel: READY... GO! */
+  beginDuel() {
+    this.duelNumber += 1;
+    this.fighters = [this.teams[0][this.activeIndex[0]], this.teams[1][this.activeIndex[1]]];
     const [a, b] = this.fighters;
-    const winsA = a.roundWins;
-    const winsB = b.roundWins;
-    a.reset();
-    b.reset();
-    a.roundWins = winsA;
-    b.roundWins = winsB;
-    a.facing = 1;
-    b.facing = -1;
+    this.resetForDuel(a, 420, 1);
+    this.resetForDuel(b, 860, -1);
     this.projectiles = [];
-    this.particles = [];
+    this.damageNumbers = [];
     this.hitstop = 0;
     this.shake = 0;
+    this.flash = 0;
+    this.cutin = null;
     this.combo = { count: 0, side: -1, timer: 0 };
     this.timer = ROUND.seconds;
-    this.phase = 'intro';       // intro | fightcard | fight | end | matchover
+    this.phase = 'intro';       // intro | fightcard | fight | end | next | matchover
     this.phaseTime = 0;
     this.endText = '';
-    this.roundWinner = null;
+    this.duelWinner = null;
+    this.incomingName = '';
+    this.incomingSide = -1;
+  }
+
+  /** Clear a fighter's transient state for a fresh duel (health is kept). */
+  resetForDuel(fighter, x, facing) {
+    fighter.x = x;
+    fighter.y = FIELD.groundY;
+    fighter.vy = 0;
+    fighter.push = 0;
+    fighter.state = 'idle';
+    fighter.stateTime = 0;
+    fighter.attack = null;
+    fighter.stun = 0;
+    fighter.flash = 0;
+    fighter.guarding = false;
+    fighter.crouching = false;
+    fighter.pendingProjectile = false;
+    fighter.facing = facing;
   }
 
   get announcement() {
-    if (this.phase === 'intro') return `ROUND ${this.round}`;
-    if (this.phase === 'fightcard') return 'FIGHT!';
+    if (this.phase === 'intro') return 'READY...';
+    if (this.phase === 'fightcard') return 'GO!';
     if (this.phase === 'end') return this.endText;
+    if (this.phase === 'next') return this.incomingName;
     return '';
   }
 
@@ -63,6 +93,7 @@ export class World {
   get announcementAge() {
     const span = this.phase === 'intro' ? ROUND.introFrames
       : this.phase === 'fightcard' ? ROUND.fightCardFrames
+      : this.phase === 'next' ? ROUND.nextFrames
       : ROUND.endFrames;
     return Math.min(1, this.phaseTime / Math.max(1, span));
   }
@@ -93,10 +124,23 @@ export class World {
     this.particles = this.particles.filter((p) => p.life > 0);
   }
 
+  updateDamageNumbers() {
+    for (const d of this.damageNumbers) {
+      d.t += 1;
+      d.y -= 0.75;
+    }
+    this.damageNumbers = this.damageNumbers.filter((d) => d.t <= 42);
+  }
+
   /** One landed blow: blocking, damage, stun, sparks, hitstop, meter. */
   resolveHit(attacker, defender, move, sparkX, sparkY) {
+    const scale = attacker.colours.damageMul ?? 1;
     if (defender.isBlocking()) {
-      if (move.chip > 0) defender.takeDamage(move.chip);
+      const chip = Math.round(move.chip * scale);
+      if (chip > 0) {
+        defender.takeDamage(chip);
+        this.damageNumbers.push({ x: sparkX, y: sparkY - 16, value: chip, t: 0, colour: '#9fd8ff', big: false });
+      }
       defender.stun = move.blockstun;
       defender.state = 'hurt';
       defender.push = attacker.facing * move.pushback * 0.5;
@@ -105,7 +149,8 @@ export class World {
       this.hitstop = Math.max(this.hitstop, 2);
       return;
     }
-    const died = defender.takeDamage(move.damage);
+    const damage = Math.max(1, Math.round(move.damage * scale));
+    const died = defender.takeDamage(damage);
     const side = this.fighters.indexOf(attacker);
     if (this.combo.side === side && this.combo.timer > 0) this.combo.count += 1;
     else { this.combo.count = 1; this.combo.side = side; }
@@ -114,8 +159,9 @@ export class World {
     defender.state = 'hurt';
     defender.push = attacker.facing * move.pushback;
     attacker.addMeter(move.meterOnHit);
-    defender.addMeter(move.damage * ROUND.meterForHitTaken);
-    const big = move.damage >= 9;
+    defender.addMeter(damage * ROUND.meterForHitTaken);
+    const big = damage >= 9;
+    this.damageNumbers.push({ x: sparkX, y: sparkY - 18, value: damage, t: 0, colour: big ? '#ffd23e' : '#ffffff', big });
     this.spawnParticles(sparkX, sparkY, big ? '#ffd23e' : '#fff3d6', big ? 16 : 10, big ? 430 : 320, big ? 20 : 14, big ? 1.8 : 1);
     this.hitstop = Math.max(this.hitstop, move.hitstop);
     if (big) this.shake = Math.max(this.shake, 7);
@@ -123,6 +169,7 @@ export class World {
       defender.state = 'down';
       this.spawnParticles(defender.x, defender.y - 60, '#ffffff', 26, 520, 30, 1.5);
       this.shake = Math.max(this.shake, 10);
+      this.flash = Math.max(this.flash, 9);
     }
   }
 
@@ -138,6 +185,18 @@ export class World {
       attacker.attack.hasHit = true;
       this.resolveHit(attacker, defender, move, attacker.strikeX(), defender.y - 104);
     }
+  }
+
+  spawnProjectile(ownerIndex) {
+    const fighter = this.fighters[ownerIndex];
+    this.projectiles.push({
+      x: fighter.x + fighter.facing * (FIGHTER.bodyHalfWidth + 16),
+      y: fighter.y - 108,
+      vx: fighter.facing * MOVES.special.projectileSpeed * (fighter.colours.projSpeedMul ?? 1),
+      owner: ownerIndex,
+      colour: fighter.colours.projectile,
+      core: fighter.colours.projectileCore,
+    });
   }
 
   updateProjectiles() {
@@ -184,24 +243,57 @@ export class World {
     }
   }
 
-  finishRound(winner, text) {
-    this.roundWinner = winner;
-    if (winner) winner.roundWins += 1;
+  /** A duel ends: the loser is out, the card goes up. */
+  finishDuel(winner, text) {
+    this.duelWinner = winner;
     this.endText = text;
     this.phase = 'end';
     this.phaseTime = 0;
     const loser = winner === this.fighters[0] ? this.fighters[1] : this.fighters[0];
-    if (loser.health <= 0) loser.state = 'down';
+    loser.state = 'down';
+  }
+
+  /** After the K.O. card: the next teammate steps in, or the match is won. */
+  advanceAfterDuel() {
+    const winnerSide = this.fighters.indexOf(this.duelWinner);
+    const loserSide = 1 - winnerSide;
+    if (this.activeIndex[loserSide] + 1 < this.teams[loserSide].length) {
+      this.activeIndex[loserSide] += 1;
+      this.incomingSide = loserSide;
+      this.incomingName = this.teams[loserSide][this.activeIndex[loserSide]].name;
+      this.phase = 'next';
+      this.phaseTime = 0;
+    } else {
+      this.winningSide = winnerSide;
+      this.matchWinner = this.duelWinner;
+      this.matchWinner.state = 'win';
+      this.phase = 'matchover';
+      this.phaseTime = 0;
+    }
   }
 
   update(commands) {
     this.frame += 1;
     this.updateParticles();
+    this.updateDamageNumbers();
     if (this.combo.timer > 0) {
       this.combo.timer -= 1;
       if (this.combo.timer === 0) this.combo.count = 0;
     }
     if (this.shake > 0.2) this.shake *= 0.86; else this.shake = 0;
+    if (this.flash > 0) this.flash -= 1;
+
+    // A super cut-in holds the whole world for its beat; when it ends, the
+    // held projectile is loosed.
+    if (this.cutin) {
+      this.cutin.t += 1;
+      if (this.cutin.t >= ROUND.cutinFrames) {
+        const owner = this.cutin.side;
+        this.cutin = null;
+        this.spawnProjectile(owner);
+      }
+      return;
+    }
 
     if (this.hitstop > 0) {
       this.hitstop -= 1;
@@ -224,18 +316,19 @@ export class World {
       return;
     }
     if (this.phase === 'end') {
-      const loser = this.roundWinner === a ? b : a;
-      loser.update(NEUTRAL, this.roundWinner);
-      if (this.roundWinner) this.roundWinner.update(NEUTRAL, loser);
-      if (this.phaseTime >= ROUND.endFrames) {
-        if (this.roundWinner && this.roundWinner.roundWins >= ROUND.winsNeeded) {
-          this.matchWinner = this.roundWinner;
-          this.matchWinner.state = 'win';
-          this.phase = 'matchover';
-        } else {
-          this.round += 1;
-          this.startRound();
-        }
+      const loser = this.duelWinner === a ? b : a;
+      loser.update(NEUTRAL, this.duelWinner);
+      if (this.duelWinner) this.duelWinner.update(NEUTRAL, loser);
+      if (this.phaseTime >= ROUND.endFrames) this.advanceAfterDuel();
+      return;
+    }
+    if (this.phase === 'next') {
+      a.update(NEUTRAL, b);
+      b.update(NEUTRAL, a);
+      if (this.phaseTime >= ROUND.nextFrames) {
+        // The winner claws a little health back, then the new duel opens.
+        this.duelWinner.health = Math.min(FIGHTER.maxHealth, this.duelWinner.health + ROUND.duelRecovery);
+        this.beginDuel();
       }
       return;
     }
@@ -250,19 +343,19 @@ export class World {
     a.update(commands[0], b);
     b.update(commands[1], a);
 
+    // A spent meter first plays its cut-in; the projectile follows it.
     for (const [index, fighter] of this.fighters.entries()) {
       if (fighter.pendingProjectile) {
         fighter.pendingProjectile = false;
-        this.projectiles.push({
-          x: fighter.x + fighter.facing * (FIGHTER.bodyHalfWidth + 16),
-          y: fighter.y - 108,
-          vx: fighter.facing * MOVES.special.projectileSpeed,
-          owner: index,
-          colour: fighter.colours.projectile,
-          core: fighter.colours.projectileCore,
-        });
+        if (!this.cutin) {
+          this.cutin = { side: index, t: 0 };
+          this.flash = Math.max(this.flash, 6);
+        } else {
+          this.spawnProjectile(index);
+        }
       }
     }
+    if (this.cutin) return; // the cut-in starts holding from this frame
 
     this.checkMelee(a, b);
     this.checkMelee(b, a);
@@ -271,10 +364,10 @@ export class World {
 
     if (a.health <= 0 || b.health <= 0) {
       const winner = a.health <= 0 ? b : a;
-      this.finishRound(winner, 'K.O.!');
+      this.finishDuel(winner, 'K.O.!');
     } else if (this.timer <= 0) {
       const winner = a.health === b.health ? (a.meter >= b.meter ? a : b) : (a.health > b.health ? a : b);
-      this.finishRound(winner, 'TIME UP');
+      this.finishDuel(winner, 'TIME UP');
     }
   }
 }
