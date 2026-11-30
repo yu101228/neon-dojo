@@ -2,7 +2,7 @@
 // and the title / announcement / victory screens. Nothing here mutates the
 // simulation; it only reads the world and paints it.
 
-import { EMBER, FIELD, FIGHTER, FONT, FONT_DISPLAY, FROST, PALETTE } from './config.js';
+import { CHARACTERS, FIELD, FIGHTER, FONT, FONT_DISPLAY, PALETTE, TEAM_NAMES } from './config.js';
 import { makeRandom } from './random.js';
 
 // The skyline is fixed scenery: generated once from a seed so every frame
@@ -42,6 +42,59 @@ function mixToWhite(hex, t) {
   const b = n & 255;
   const m = (c) => Math.round(lerp(c, 255, t));
   return `rgb(${m(r)},${m(g)},${m(b)})`;
+}
+
+/** Desaturate a hex colour toward its own luminance — for fallen portraits. */
+function grayOf(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const lum = Math.round(0.35 * r + 0.45 * g + 0.2 * b);
+  const m = (c) => Math.round(lerp(c, lum, 0.72));
+  return `rgb(${m(r)},${m(g)},${m(b)})`;
+}
+
+/**
+ * A fighter's portrait: hooded head in a framed box, drawn from the same
+ * palette as the fighter on stage. Used by the HUD team strips, the title
+ * versus panels and (scaled up) the super cut-in.
+ */
+export function drawPortrait(ctx, def, x, y, size, grey = false) {
+  const paint = (hex) => (grey ? grayOf(hex) : hex);
+  ctx.save();
+  ctx.fillStyle = '#0a0616';
+  ctx.fillRect(x, y, size, size);
+  const cx = x + size / 2;
+  const cy = y + size / 2 + size * 0.04;
+  const r = size * 0.34;
+  if (def.horns) {
+    ctx.fillStyle = paint(def.trim);
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.95, cy - r * 0.55);
+    ctx.lineTo(cx - r * 0.45, cy - r * 0.72);
+    ctx.lineTo(cx - r * 0.62, cy - r * 1.18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(cx + r * 0.95, cy - r * 0.55);
+    ctx.lineTo(cx + r * 0.45, cy - r * 0.72);
+    ctx.lineTo(cx + r * 0.62, cy - r * 1.18);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = paint(def.hood);
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = paint(def.skin);
+  ctx.beginPath(); ctx.arc(cx + r * 0.16, cy + r * 0.08, r * 0.72, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = paint(def.trim);
+  ctx.fillRect(cx - r * 0.62, cy - r * 0.52, r * 1.36, r * 0.24);
+  ctx.fillStyle = grey ? '#241d2e' : '#1c1420';
+  ctx.fillRect(cx + r * 0.24, cy + r * 0.02, r * 0.5, r * 0.17);
+  // Shoulders in the jacket colour, clipped to the box.
+  ctx.fillStyle = paint(def.cloth);
+  ctx.fillRect(x + size * 0.14, y + size * 0.86, size * 0.72, size * 0.2);
+  ctx.restore();
 }
 
 function limb(ctx, x1, y1, x2, y2, width, colour) {
@@ -119,9 +172,36 @@ export function renderStage(ctx, frame) {
   ctx.globalAlpha = 0.85;
   ctx.fillRect(0, groundY, width, 3);
   ctx.globalAlpha = 1;
+  // The ring apron, painted along the front face of the roof.
+  ctx.fillStyle = PALETTE.signPink;
+  ctx.globalAlpha = 0.34;
+  ctx.font = `700 19px ${FONT_DISPLAY}`;
+  ctx.textAlign = 'center';
+  ctx.fillText('★ NEON DOJO ★ TEAM CHAMPIONSHIP ★ NEON DOJO ★ TEAM CHAMPIONSHIP ★', width / 2, groundY + 88);
+  ctx.globalAlpha = 1;
 
   renderSign(ctx, frame);
   renderEmbers(ctx, frame);
+  renderRain(ctx, frame);
+}
+
+/** Rain over the roof — thin slanted streaks, a pure function of the frame
+ *  counter so screenshot scenes stay deterministic. */
+function renderRain(ctx, frame) {
+  const { width, height } = FIELD;
+  ctx.save();
+  ctx.strokeStyle = '#9fd8ff';
+  ctx.lineWidth = 1.4;
+  ctx.globalAlpha = 0.16;
+  ctx.beginPath();
+  for (let i = 0; i < 80; i += 1) {
+    const x = ((i * 167 + frame * 6) % (width + 120)) - 60;
+    const y = ((i * 89 + frame * 23) % (height + 40)) - 20;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 3, y + 15);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 /** Embers and sparks drifting up off the rooftops — pure function of the
@@ -258,10 +338,11 @@ function poseFor(f) {
   return pose;
 }
 
-export function renderFighter(ctx, f, silhouette = false) {
+export function renderFighter(ctx, f, silhouette = false, tint = null) {
   const c = f.colours;
   const flash = f.flash > 0 ? Math.min(1, f.flash / 7) * 0.45 : 0;
-  const paint = (hex) => (silhouette ? '#0a0616' : (flash > 0 ? mixToWhite(hex, flash) : hex));
+  const paint = (hex) => (tint ?? (silhouette ? '#0a0616' : (flash > 0 ? mixToWhite(hex, flash) : hex)));
+  const bulk = c.bulk ?? 1;
 
   // Ground shadow (and, faintly, a reflection on the wet floor).
   const air = Math.max(0, FIELD.groundY - f.y);
@@ -307,26 +388,31 @@ export function renderFighter(ctx, f, silhouette = false) {
 
   const frontKnee = { x: (hip.x + p.frontFoot.x) / 2 + 7, y: (hip.y + p.frontFoot.y) / 2 + 4 };
   const backKnee = { x: (hip.x + p.backFoot.x) / 2 - 6, y: (hip.y + p.backFoot.y) / 2 + 4 };
-  limb(ctx, hip.x, hip.y, backKnee.x, backKnee.y, 13, paint(c.pants));
-  limb(ctx, backKnee.x, backKnee.y, p.backFoot.x, p.backFoot.y - 2, 11, paint(c.pants));
-  limb(ctx, hip.x, hip.y, frontKnee.x, frontKnee.y, 13, paint(c.pants));
-  limb(ctx, frontKnee.x, frontKnee.y, p.frontFoot.x, p.frontFoot.y - 2, 11, paint(c.pants));
+  limb(ctx, hip.x, hip.y, backKnee.x, backKnee.y, 13 * bulk, paint(c.pants));
+  limb(ctx, backKnee.x, backKnee.y, p.backFoot.x, p.backFoot.y - 2, 11 * bulk, paint(c.pants));
+  limb(ctx, hip.x, hip.y, frontKnee.x, frontKnee.y, 13 * bulk, paint(c.pants));
+  limb(ctx, frontKnee.x, frontKnee.y, p.frontFoot.x, p.frontFoot.y - 2, 11 * bulk, paint(c.pants));
   // Shoes in the trim colour.
   ctx.fillStyle = paint(c.trim);
   ctx.fillRect(p.frontFoot.x - 3, -6, 17, 6);
   ctx.fillRect(p.backFoot.x - 13, -6, 17, 6);
 
   // Torso: jacket widening from hips to shoulders, hood colour at the top.
-  poly(ctx, [[hip.x - 15, hip.y + 4], [hip.x + 15, hip.y + 4], [chest.x + 17, chest.y + 2], [chest.x - 17, chest.y + 2]], paint(c.cloth));
-  poly(ctx, [[chest.x - 17, chest.y + 2], [chest.x + 17, chest.y + 2], [chest.x + 13, chest.y + 20], [chest.x - 13, chest.y + 20]], paint(c.hood));
+  poly(ctx, [[hip.x - 15 * bulk, hip.y + 4], [hip.x + 15 * bulk, hip.y + 4], [chest.x + 17 * bulk, chest.y + 2], [chest.x - 17 * bulk, chest.y + 2]], paint(c.cloth));
+  poly(ctx, [[chest.x - 17 * bulk, chest.y + 2], [chest.x + 17 * bulk, chest.y + 2], [chest.x + 13 * bulk, chest.y + 20], [chest.x - 13 * bulk, chest.y + 20]], paint(c.hood));
   // Belt and a neon chest stripe.
   ctx.fillStyle = paint(c.trim);
-  ctx.fillRect(hip.x - 15, hip.y - 2, 30, 6);
+  ctx.fillRect(hip.x - 15 * bulk, hip.y - 2, 30 * bulk, 6);
   ctx.globalAlpha = silhouette ? 1 : 0.9;
   ctx.fillRect(chest.x - 3, chest.y + 4, 5, 30);
   ctx.globalAlpha = 1;
 
-  // Head: hood behind, face, headband.
+  // Head: horns first (ONI), hood behind, face, headband.
+  if (c.horns) {
+    ctx.fillStyle = paint(c.trim);
+    poly(ctx, [[p.headX - 15, p.headY - 6], [p.headX - 7, p.headY - 10], [p.headX - 10, p.headY - 21]], paint(c.trim));
+    poly(ctx, [[p.headX + 15, p.headY - 6], [p.headX + 7, p.headY - 10], [p.headX + 10, p.headY - 21]], paint(c.trim));
+  }
   ctx.fillStyle = paint(c.hood);
   ctx.beginPath(); ctx.arc(p.headX, p.headY, 16, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = paint(c.skin);
@@ -459,18 +545,53 @@ export function renderHUD(ctx, world, view, frame) {
   ctx.fillStyle = PALETTE.text;
   ctx.font = `700 21px ${FONT_DISPLAY}`;
   ctx.textAlign = 'left';
-  ctx.fillText(EMBER.name, 66, 24);
+  ctx.fillText(a.name, 66, 24);
   ctx.textAlign = 'right';
-  ctx.fillText(FROST.name, FIELD.width - 66, 24);
+  ctx.fillText(b.name, FIELD.width - 66, 24);
 
-  // Round pips under each bar, toward the centre.
-  for (const [i, f] of world.fighters.entries()) {
-    for (let pip = 0; pip < 2; pip += 1) {
-      const cx = i === 0 ? 520 - pip * 22 : FIELD.width - 520 + pip * 22;
-      ctx.beginPath();
-      ctx.arc(cx, 68, 6, 0, Math.PI * 2);
-      ctx.fillStyle = pip < f.roundWins ? '#ffd23e' : 'rgba(245,242,255,0.22)';
-      ctx.fill();
+  // Team strips: all three portraits per side under the health bar. The
+  // active fighter glows, the incoming one pulses, the fallen go grey.
+  for (let side = 0; side < 2; side += 1) {
+    for (let i = 0; i < 3; i += 1) {
+      const member = world.teams[side][i];
+      const size = 40;
+      const x = side === 0 ? 64 + i * 46 : FIELD.width - 64 - size - i * 46;
+      const y = 58;
+      const fallen = i < world.activeIndex[side] || member.health <= 0 || member.state === 'down';
+      const active = member === world.fighters[side] && !fallen;
+      const incoming = world.phase === 'next' && world.incomingSide === side && i === world.activeIndex[side];
+      drawPortrait(ctx, member.colours, x, y, size, fallen);
+      ctx.save();
+      if (active) {
+        ctx.strokeStyle = member.colours.trim;
+        ctx.lineWidth = 3;
+        ctx.shadowColor = member.colours.trim;
+        ctx.shadowBlur = 10;
+      } else if (incoming) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.5;
+        ctx.shadowColor = '#ffffff';
+        ctx.shadowBlur = 8 + Math.sin(frame * 0.3) * 5;
+      } else {
+        ctx.strokeStyle = 'rgba(245,242,255,0.25)';
+        ctx.lineWidth = 1;
+      }
+      ctx.strokeRect(x, y, size, size);
+      ctx.restore();
+      if (fallen) {
+        ctx.strokeStyle = '#e5383b';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(x + 7, y + 7);
+        ctx.lineTo(x + size - 7, y + size - 7);
+        ctx.moveTo(x + size - 7, y + 7);
+        ctx.lineTo(x + 7, y + size - 7);
+        ctx.stroke();
+      }
+      ctx.fillStyle = fallen ? PALETTE.muted : PALETTE.text;
+      ctx.font = `600 10px ${FONT}`;
+      ctx.textAlign = side === 0 ? 'left' : 'right';
+      ctx.fillText(member.name, side === 0 ? x + 1 : x + size - 1, y + size + 12);
     }
   }
 
@@ -487,12 +608,12 @@ export function renderHUD(ctx, world, view, frame) {
 
   ctx.font = `600 13px ${FONT}`;
   ctx.fillStyle = PALETTE.muted;
-  ctx.fillText(`ROUND ${world.round} · FIRST TO 2`, 640, 92);
+  ctx.fillText(`DUEL ${world.duelNumber} · TEAM BATTLE`, 640, 92);
 
   meterBar(ctx, 64, 664, 300, a, false, frame, 'H');
   meterBar(ctx, FIELD.width - 64 - 300, 664, 300, b, true, frame, 'M');
 
-  if (world.phase === 'intro' && world.round === 1) {
+  if (world.phase === 'intro' && world.duelNumber === 1) {
     ctx.fillStyle = 'rgba(245,242,255,0.75)';
     ctx.font = `600 15px ${FONT}`;
     ctx.textAlign = 'center';
@@ -513,10 +634,18 @@ function renderAnnouncement(ctx, world) {
   ctx.font = `900 96px ${FONT_DISPLAY}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = text === 'FIGHT!' ? PALETTE.signCyan : PALETTE.signPink;
+  ctx.shadowColor = text === 'GO!' ? PALETTE.signCyan : PALETTE.signPink;
   ctx.shadowBlur = 30;
   ctx.lineWidth = 10;
   ctx.strokeStyle = '#0a0518';
+  if (world.phase === 'next') {
+    ctx.font = `700 34px ${FONT_DISPLAY}`;
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = '#ffd23e';
+    ctx.fillText('— NEXT FIGHTER —', 0, -84);
+    ctx.font = `900 96px ${FONT_DISPLAY}`;
+    ctx.shadowBlur = 30;
+  }
   ctx.strokeText(text, 0, 0);
   ctx.fillStyle = '#ffffff';
   ctx.fillText(text, 0, 0);
@@ -543,14 +672,124 @@ export function renderWorld(ctx, world, view, frame) {
   }
   ctx.restore();
 
-  for (const f of world.fighters) renderFighter(ctx, f);
+  for (const f of world.fighters) {
+    // Afterimages trail a heavy attack's strike.
+    if (f.state === 'attack' && f.attack?.kind === 'heavy') {
+      const move = f.attack.move;
+      if (f.stateTime >= move.startup - 2 && f.stateTime <= move.startup + move.active + 3) {
+        for (const [off, alpha] of [[15, 0.15], [30, 0.07]]) {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(-f.facing * off, 0);
+          renderFighter(ctx, f, false, f.colours.glow);
+          ctx.restore();
+        }
+      }
+    }
+    renderFighter(ctx, f);
+  }
   for (const p of world.projectiles) renderProjectile(ctx, p, frame);
   renderParticles(ctx, world.particles);
+  renderDamageNumbers(ctx, world);
+  // The white flash of a super or a K.O., over the stage but under the HUD.
+  if (world.flash > 0) {
+    ctx.fillStyle = `rgba(255,250,240,${(world.flash / 9) * 0.5})`;
+    ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  }
   ctx.restore();
 
   renderHUD(ctx, world, view, frame);
   renderCombo(ctx, world);
   renderAnnouncement(ctx, world);
+  if (world.cutin) renderCutin(ctx, world);
+}
+
+/** Floating damage figures where a hit landed, rising and fading. */
+function renderDamageNumbers(ctx, world) {
+  for (const d of world.damageNumbers) {
+    ctx.save();
+    ctx.globalAlpha = d.t > 30 ? Math.max(0, 1 - (d.t - 30) / 12) : 1;
+    ctx.font = d.big ? `900 30px ${FONT_DISPLAY}` : `700 20px ${FONT_DISPLAY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#0a0518';
+    ctx.strokeText(String(d.value), d.x, d.y);
+    ctx.fillStyle = d.colour;
+    ctx.fillText(String(d.value), d.x, d.y);
+    ctx.restore();
+  }
+}
+
+/**
+ * The super cut-in: the stage dims, speed lines tear past, and the
+ * attacker's portrait slams in with the move's name while the world holds.
+ */
+function renderCutin(ctx, world) {
+  const { side, t } = world.cutin;
+  const attacker = world.fighters[side];
+  const def = attacker.colours;
+  const dir = side === 0 ? 1 : -1;
+  ctx.save();
+  ctx.fillStyle = 'rgba(3,2,10,0.66)';
+  ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  // Speed lines in the attacker's colour.
+  ctx.strokeStyle = def.trim;
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 14; i += 1) {
+    const y = 90 + i * 42 + Math.sin(i * 7.3) * 10;
+    const len = 130 + ((i * 53) % 170);
+    const x = side === 0 ? ((t * 46 + i * 211) % (FIELD.width + 320)) - 160 : FIELD.width + 160 - ((t * 46 + i * 211) % (FIELD.width + 320));
+    ctx.globalAlpha = 0.16 + 0.12 * Math.sin(t * 0.7 + i);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + dir * len, y);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  // The slanted portrait panel slides in from the attacker's side.
+  const slide = Math.max(0, 1 - t / 6) * 130;
+  const panelW = 560;
+  const panelH = 330;
+  const panelY = 195;
+  const panelX = side === 0 ? -30 - slide : FIELD.width - panelW + 30 + slide;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(panelX + 40, panelY);
+  ctx.lineTo(panelX + panelW, panelY);
+  ctx.lineTo(panelX + panelW - 40, panelY + panelH);
+  ctx.lineTo(panelX, panelY + panelH);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(8,4,18,0.92)';
+  ctx.fill();
+  ctx.strokeStyle = def.trim;
+  ctx.lineWidth = 4;
+  ctx.shadowColor = def.trim;
+  ctx.shadowBlur = 22;
+  ctx.stroke();
+  ctx.clip();
+  const portraitSize = 300;
+  const px = side === 0 ? panelX + 36 : panelX + panelW - 36 - portraitSize;
+  drawPortrait(ctx, def, px, panelY + 15, portraitSize, false);
+  ctx.restore();
+  // Name and move lettering on the panel's open side.
+  const tx = side === 0 ? panelX + 366 : panelX + panelW - 366;
+  ctx.textAlign = side === 0 ? 'left' : 'right';
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 26px ${FONT}`;
+  ctx.fillStyle = PALETTE.muted;
+  ctx.fillText(`${attacker.name} — SUPER MOVE`, tx, panelY + 92);
+  ctx.font = `900 54px ${FONT_DISPLAY}`;
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#0a0518';
+  const words = def.specialName.split(' ');
+  words.forEach((word, i) => {
+    const y = panelY + 152 + i * 58;
+    ctx.strokeText(word, tx, y);
+    ctx.fillStyle = i === 0 ? '#ffffff' : def.trim;
+    ctx.fillText(word, tx, y);
+  });
+  ctx.restore();
 }
 
 /** The running combo, big and glowing on the attacker's side of the HUD. */
@@ -602,7 +841,7 @@ export function renderTitle(ctx, world, frame) {
 
   ctx.fillStyle = PALETTE.text;
   ctx.font = `600 24px ${FONT}`;
-  ctx.fillText('A TWO-PLAYER ROOFTOP FIGHT · BEST OF 3 ROUNDS', 640, 252);
+  ctx.fillText('A TWO-PLAYER ROOFTOP FIGHT · 3v3 TEAM BATTLE', 640, 252);
 
   ctx.font = `700 30px ${FONT}`;
   ctx.fillStyle = '#ffd23e';
@@ -611,20 +850,48 @@ export function renderTitle(ctx, world, frame) {
   ctx.fillText('PRESS 2 — TWO PLAYERS, ONE KEYBOARD', 640, 374);
   ctx.globalAlpha = 1;
 
-  ctx.font = `600 17px ${FONT}`;
-  ctx.fillStyle = PALETTE.text;
-  ctx.textAlign = 'left';
-  ctx.fillText('EMBER — P1', 120, 560);
-  ctx.fillText('A/D move · W jump · S guard', 120, 586);
-  ctx.fillText('F light · G heavy · H fireball (full meter)', 120, 612);
-  ctx.textAlign = 'right';
-  ctx.fillText('FROST — P2', 1160, 560);
-  ctx.fillText('Arrows move / jump / guard', 1160, 586);
-  ctx.fillText('K light · L heavy · M ice shard (full meter)', 1160, 612);
+  // The versus lineup: both teams of three, portraits and supers.
+  for (let side = 0; side < 2; side += 1) {
+    const w = 290;
+    const x = side === 0 ? 36 : FIELD.width - 36 - w;
+    const y = 398;
+    ctx.fillStyle = 'rgba(5,2,14,0.66)';
+    ctx.fillRect(x, y, w, 168);
+    ctx.strokeStyle = CHARACTERS[side][0].trim;
+    ctx.globalAlpha = 0.65;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, 168);
+    ctx.globalAlpha = 1;
+    ctx.font = `700 20px ${FONT_DISPLAY}`;
+    ctx.fillStyle = CHARACTERS[side][0].trim;
+    ctx.textAlign = side === 0 ? 'left' : 'right';
+    ctx.fillText(TEAM_NAMES[side], side === 0 ? x + 12 : x + w - 12, y + 24);
+    CHARACTERS[side].forEach((def, i) => {
+      const rowY = y + 38 + i * 44;
+      const px = side === 0 ? x + 10 : x + w - 48;
+      drawPortrait(ctx, def, px, rowY, 38, false);
+      ctx.fillStyle = PALETTE.text;
+      ctx.font = `700 17px ${FONT}`;
+      ctx.fillText(def.name, side === 0 ? x + 58 : x + w - 58, rowY + 15);
+      ctx.fillStyle = PALETTE.muted;
+      ctx.font = `600 11px ${FONT}`;
+      ctx.fillText(`SUPER — ${def.specialName}`, side === 0 ? x + 58 : x + w - 58, rowY + 32);
+    });
+  }
+  ctx.font = `900 44px ${FONT_DISPLAY}`;
   ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = PALETTE.signPink;
+  ctx.shadowBlur = 18;
+  ctx.fillText('VS', 640, 486);
+  ctx.shadowBlur = 0;
+
+  ctx.font = `600 16px ${FONT}`;
+  ctx.fillStyle = PALETTE.text;
+  ctx.fillText('P1 — A/D move · W jump · S guard · F light · G heavy · H super        P2 — arrows · K light · L heavy · M super', 640, 606);
   ctx.fillStyle = PALETTE.muted;
   ctx.font = `600 15px ${FONT}`;
-  ctx.fillText('Block with the guard key. Land hits to build meter. First to win 2 rounds takes the roof.', 640, 668);
+  ctx.fillText('Three fighters a side. When one falls, the next steps in. Eliminate the other team to take the roof.', 640, 668);
 }
 
 export function renderVictory(ctx, world, frame) {
@@ -636,6 +903,7 @@ export function renderVictory(ctx, world, frame) {
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
 
   const winner = world.matchWinner;
+  const side = world.winningSide;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = `900 92px ${FONT_DISPLAY}`;
@@ -643,18 +911,27 @@ export function renderVictory(ctx, world, frame) {
   ctx.shadowBlur = 30;
   ctx.lineWidth = 10;
   ctx.strokeStyle = '#0a0518';
-  const label = winner ? `${winner.name} WINS` : 'DRAW';
-  ctx.strokeText(label, 640, 210);
+  ctx.strokeText('WINNER', 640, 178);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(label, 640, 210);
+  ctx.fillText('WINNER', 640, 178);
   ctx.shadowBlur = 0;
+  if (winner && side >= 0) {
+    ctx.font = `900 52px ${FONT_DISPLAY}`;
+    ctx.lineWidth = 8;
+    ctx.strokeText(TEAM_NAMES[side], 640, 258);
+    ctx.fillStyle = winner.colours.trim;
+    ctx.fillText(TEAM_NAMES[side], 640, 258);
+    ctx.font = `600 19px ${FONT}`;
+    ctx.fillStyle = PALETTE.text;
+    ctx.fillText(world.teams[side].map((f) => f.name).join('  ·  '), 640, 302);
+  }
 
   ctx.font = `700 27px ${FONT}`;
   ctx.fillStyle = '#ffd23e';
   ctx.globalAlpha = 0.75 + 0.25 * Math.sin(frame * 0.09);
-  ctx.fillText('PRESS ENTER — REMATCH', 640, 300);
+  ctx.fillText('PRESS ENTER — REMATCH', 640, 356);
   ctx.globalAlpha = 1;
   ctx.font = `600 17px ${FONT}`;
   ctx.fillStyle = PALETTE.text;
-  ctx.fillText('or press T for the title screen', 640, 338);
+  ctx.fillText('or press T for the title screen', 640, 392);
 }
